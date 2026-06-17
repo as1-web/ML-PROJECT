@@ -1,0 +1,2193 @@
+"""
+AI-POWERED STUDENT PERFORMANCE PREDICTION AND ANALYTICS SYSTEM
+Complete Working Application - Enhanced for 1000+ CSV Records
+"""
+
+import customtkinter as ctk
+from tkinter import messagebox, ttk, filedialog
+import json
+import os
+from datetime import datetime
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+# Machine Learning Libraries
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.metrics import accuracy_score, classification_report
+import seaborn as sns
+
+# ============================================================
+# THEME CONFIGURATION
+# ============================================================
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("green")
+
+COLORS = {
+    "primary": "#0F4C5C",
+    "secondary": "#E88D67",
+    "accent": "#F2C94C",
+    "background": "#1A2A2F",
+    "surface": "#243B3F",
+    "success": "#6FCF97",
+    "danger": "#EB5757",
+    "warning": "#F2994A",
+    "info": "#2D9CDB",
+    "text": "#E0E0E0",
+    "table_header": "#1a5f6b"
+}
+
+# File paths
+STUDENTS_FILE = "smart_students.json"
+PERFORMANCE_FILE = "student_performance.json"
+ATTENDANCE_FILE = "student_attendance.json"
+USERS_FILE = "smart_users.json"
+SETTINGS_FILE = "system_settings.json"
+ML_DATA_FILE = "ml_training_data.json"
+
+# ============================================================
+# LOAD DATA
+# ============================================================
+def load_json(file_path):
+    if os.path.exists(file_path):
+        with open(file_path, "r") as f:
+            return json.load(f)
+    return {}
+
+def save_json(file_path, data):
+    with open(file_path, "w") as f:
+        json.dump(data, f, indent=4)
+
+def create_sample_data():
+    """Create sample student data for grades 1-12"""
+    students = {}
+    performance = {}
+    attendance = {}
+    grades = [str(i) for i in range(1, 13)]
+    sections = ['A', 'B', 'C']
+    names = ['Emma Watson', 'Liam Chen', 'Sophia Rodriguez', 'Noah Patel', 'Olivia Kim']
+    student_counter = 1
+    
+    for grade in grades:
+        for section in sections:
+            for i in range(2):
+                student_id = f"STU{str(student_counter).zfill(3)}"
+                name = names[student_counter % len(names)]
+                students[student_id] = {
+                    "name": f"{name} {student_counter}",
+                    "grade": grade,
+                    "section": section,
+                    "parent_contact": f"{student_id}@email.com",
+                    "enrollment_date": datetime.now().strftime("%Y-%m-%d"),
+                    "status": "active"
+                }
+                
+                scores = {
+                    "Mathematics": np.random.uniform(60, 95),
+                    "Physics": np.random.uniform(55, 90),
+                    "Chemistry": np.random.uniform(60, 92),
+                    "Biology": np.random.uniform(65, 94),
+                    "English": np.random.uniform(70, 98),
+                    "Computer Science": np.random.uniform(65, 96)
+                }
+                
+                performance[student_id] = {
+                    "scores": {k: round(v, 1) for k, v in scores.items()},
+                    "performance_history": [round(np.mean(list(scores.values())), 1)],
+                    "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+                
+                attendance[student_id] = {
+                    "present": np.random.randint(30, 40),
+                    "total": 40,
+                    "percentage": round(np.random.uniform(75, 98), 1)
+                }
+                
+                student_counter += 1
+    
+    return students, performance, attendance
+
+def initialize_data():
+    if not os.path.exists(STUDENTS_FILE):
+        students, performance, attendance = create_sample_data()
+        save_json(STUDENTS_FILE, students)
+        save_json(PERFORMANCE_FILE, performance)
+        save_json(ATTENDANCE_FILE, attendance)
+    
+    if not os.path.exists(USERS_FILE):
+        users = {
+            "admin": {"password": "admin123", "role": "admin", "status": "active", "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        }
+        save_json(USERS_FILE, users)
+    
+    if not os.path.exists(SETTINGS_FILE):
+        settings = {"academic_year": "2024-2025", "exam_cycle": "Mid-Term", "passing_score": 60}
+        save_json(SETTINGS_FILE, settings)
+
+# ============================================================
+# ML MODEL CLASS
+# ============================================================
+class StudentPerformancePredictor:
+    """Machine Learning model for student performance prediction"""
+    
+    def __init__(self):
+        self.model = None
+        self.scaler = None
+        self.label_encoder = None
+        self.feature_names = [
+            'attendance_percentage', 'study_hours', 'assignment_completion',
+            'previous_grades', 'participation_encoded', 'support_encoded'
+        ]
+        self.is_trained = False
+        self.feature_importance = None
+        self.accuracy = None
+        self.training_data_count = 0
+    
+    def prepare_csv_data(self, df):
+        """Prepare data from CSV for ML training"""
+        # Encode categorical features
+        le_participation = LabelEncoder()
+        le_support = LabelEncoder()
+        
+        df['participation_encoded'] = le_participation.fit_transform(df['participation_level'])
+        df['support_encoded'] = le_support.fit_transform(df['family_support'])
+        
+        # Create performance category from previous grades
+        def categorize_performance(score):
+            if score >= 80:
+                return 'Excellent'
+            elif score >= 65:
+                return 'Good'
+            elif score >= 45:
+                return 'Average'
+            else:
+                return 'Poor'
+        
+        df['performance_category'] = df['previous_grades'].apply(categorize_performance)
+        
+        return df
+    
+    def train_from_csv(self, csv_path):
+        """Train ML model directly from CSV file"""
+        try:
+            df = pd.read_csv(csv_path)
+            print(f"📊 Training ML model with {len(df)} records from CSV...")
+            
+            # Prepare data
+            df = self.prepare_csv_data(df)
+            
+            # Prepare features and target
+            feature_cols = [
+                'attendance', 'study_hours', 'assignment_completion',
+                'previous_grades', 'participation_encoded', 'support_encoded'
+            ]
+            
+            X = df[feature_cols].copy()
+            y = df['performance_category']
+            
+            # Rename columns to match expected feature names
+            X = X.rename(columns={
+                'attendance': 'attendance_percentage',
+                'study_hours': 'study_hours',
+                'assignment_completion': 'assignment_completion',
+                'previous_grades': 'previous_grades'
+            })
+            
+            # Encode target
+            self.label_encoder = LabelEncoder()
+            y_encoded = self.label_encoder.fit_transform(y)
+            
+            # Split data
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y_encoded, test_size=0.2, random_state=42, stratify=y_encoded
+            )
+            
+            # Scale features
+            self.scaler = StandardScaler()
+            X_train_scaled = self.scaler.fit_transform(X_train)
+            X_test_scaled = self.scaler.transform(X_test)
+            
+            # Train Random Forest
+            self.model = RandomForestClassifier(
+                n_estimators=100,
+                max_depth=10,
+                min_samples_split=5,
+                min_samples_leaf=2,
+                random_state=42,
+                class_weight='balanced'
+            )
+            
+            self.model.fit(X_train_scaled, y_train)
+            
+            # Evaluate
+            y_pred = self.model.predict(X_test_scaled)
+            self.accuracy = accuracy_score(y_test, y_pred)
+            
+            # Calculate feature importance
+            self.feature_importance = pd.DataFrame({
+                'feature': self.feature_names,
+                'importance': self.model.feature_importances_
+            }).sort_values('importance', ascending=False)
+            
+            self.is_trained = True
+            self.training_data_count = len(df)
+            
+            print(f"✅ ML Model trained successfully on {len(df)} records!")
+            print(f"📈 Accuracy: {self.accuracy*100:.2f}%")
+            
+            return self.accuracy, self.feature_importance
+            
+        except Exception as e:
+            print(f"❌ Error training ML model: {str(e)}")
+            return None, None
+    
+    def train_from_csv_data(self, df):
+        """Train ML model from DataFrame (for CSV import)"""
+        try:
+            print(f"📊 Training ML model with {len(df)} records from CSV data...")
+            
+            # Prepare data
+            df = self.prepare_csv_data(df)
+            
+            # Prepare features and target
+            feature_cols = [
+                'attendance', 'study_hours', 'assignment_completion',
+                'previous_grades', 'participation_encoded', 'support_encoded'
+            ]
+            
+            X = df[feature_cols].copy()
+            y = df['performance_category']
+            
+            # Rename columns to match expected feature names
+            X = X.rename(columns={
+                'attendance': 'attendance_percentage',
+                'study_hours': 'study_hours',
+                'assignment_completion': 'assignment_completion',
+                'previous_grades': 'previous_grades'
+            })
+            
+            # Encode target
+            self.label_encoder = LabelEncoder()
+            y_encoded = self.label_encoder.fit_transform(y)
+            
+            # Split data
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y_encoded, test_size=0.2, random_state=42, stratify=y_encoded
+            )
+            
+            # Scale features
+            self.scaler = StandardScaler()
+            X_train_scaled = self.scaler.fit_transform(X_train)
+            X_test_scaled = self.scaler.transform(X_test)
+            
+            # Train Random Forest
+            self.model = RandomForestClassifier(
+                n_estimators=100,
+                max_depth=10,
+                min_samples_split=5,
+                min_samples_leaf=2,
+                random_state=42,
+                class_weight='balanced'
+            )
+            
+            self.model.fit(X_train_scaled, y_train)
+            
+            # Evaluate
+            y_pred = self.model.predict(X_test_scaled)
+            self.accuracy = accuracy_score(y_test, y_pred)
+            
+            # Calculate feature importance
+            self.feature_importance = pd.DataFrame({
+                'feature': self.feature_names,
+                'importance': self.model.feature_importances_
+            }).sort_values('importance', ascending=False)
+            
+            self.is_trained = True
+            self.training_data_count = len(df)
+            
+            print(f"✅ ML Model trained successfully on {len(df)} records!")
+            print(f"📈 Accuracy: {self.accuracy*100:.2f}%")
+            
+            return self.accuracy, self.feature_importance
+            
+        except Exception as e:
+            print(f"❌ Error training ML model: {str(e)}")
+            return None, None
+    
+    def generate_synthetic_data(self, n_samples=500):
+        """Generate synthetic student data for training"""
+        np.random.seed(42)
+        
+        data = {
+            'student_id': [f"SYN{i:03d}" for i in range(n_samples)],
+            'attendance_percentage': np.random.uniform(50, 100, n_samples),
+            'study_hours': np.random.uniform(1, 10, n_samples),
+            'assignment_completion': np.random.uniform(40, 100, n_samples),
+            'previous_grades': np.random.uniform(50, 100, n_samples),
+            'participation_level': np.random.choice(['Low', 'Medium', 'High'], n_samples),
+            'family_support': np.random.choice(['Low', 'Medium', 'High'], n_samples),
+            'gender': np.random.choice(['Male', 'Female'], n_samples),
+            'age': np.random.randint(14, 19, n_samples),
+            'internet_access': np.random.choice(['Yes', 'No'], n_samples)
+        }
+        
+        df = pd.DataFrame(data)
+        
+        # Encode categorical features
+        le_participation = LabelEncoder()
+        le_support = LabelEncoder()
+        le_gender = LabelEncoder()
+        le_internet = LabelEncoder()
+        
+        df['participation_encoded'] = le_participation.fit_transform(df['participation_level'])
+        df['support_encoded'] = le_support.fit_transform(df['family_support'])
+        df['gender_encoded'] = le_gender.fit_transform(df['gender'])
+        df['internet_encoded'] = le_internet.fit_transform(df['internet_access'])
+        
+        # Generate target variable (performance) based on features
+        performance_score = (
+            df['attendance_percentage'] * 0.25 +
+            df['study_hours'] * 3.0 +
+            df['assignment_completion'] * 0.25 +
+            df['previous_grades'] * 0.25 +
+            df['participation_encoded'] * 5 +
+            df['support_encoded'] * 3 +
+            df['internet_encoded'] * 2
+        )
+        
+        # Add some noise
+        performance_score += np.random.normal(0, 10, n_samples)
+        
+        # Normalize to 0-100 range
+        performance_score = np.clip(performance_score, 0, 100)
+        df['performance_score'] = performance_score
+        
+        # Create categorical target
+        def categorize_performance(score):
+            if score >= 80:
+                return 'Excellent'
+            elif score >= 65:
+                return 'Good'
+            elif score >= 45:
+                return 'Average'
+            else:
+                return 'Poor'
+        
+        df['performance_category'] = df['performance_score'].apply(categorize_performance)
+        
+        return df
+    
+    def prepare_features(self, df):
+        """Prepare features for training"""
+        feature_cols = [
+            'attendance_percentage', 'study_hours', 'assignment_completion',
+            'previous_grades', 'participation_encoded', 'support_encoded'
+        ]
+        
+        X = df[feature_cols].copy()
+        
+        # Handle any missing values
+        X = X.fillna(X.mean())
+        
+        return X
+    
+    def train(self, df=None):
+        """Train the Random Forest Classifier"""
+        if df is None:
+            df = self.generate_synthetic_data(500)
+        
+        # Prepare features and target
+        X = self.prepare_features(df)
+        y = df['performance_category']
+        
+        # Encode target
+        self.label_encoder = LabelEncoder()
+        y_encoded = self.label_encoder.fit_transform(y)
+        
+        # Split data
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y_encoded, test_size=0.2, random_state=42, stratify=y_encoded
+        )
+        
+        # Scale features
+        self.scaler = StandardScaler()
+        X_train_scaled = self.scaler.fit_transform(X_train)
+        X_test_scaled = self.scaler.transform(X_test)
+        
+        # Train Random Forest
+        self.model = RandomForestClassifier(
+            n_estimators=100,
+            max_depth=10,
+            min_samples_split=5,
+            min_samples_leaf=2,
+            random_state=42,
+            class_weight='balanced'
+        )
+        
+        self.model.fit(X_train_scaled, y_train)
+        
+        # Evaluate
+        y_pred = self.model.predict(X_test_scaled)
+        self.accuracy = accuracy_score(y_test, y_pred)
+        
+        # Calculate feature importance
+        self.feature_importance = pd.DataFrame({
+            'feature': self.feature_names,
+            'importance': self.model.feature_importances_
+        }).sort_values('importance', ascending=False)
+        
+        self.is_trained = True
+        self.training_data_count = len(df)
+        
+        return self.accuracy, self.feature_importance
+    
+    def predict(self, student_data):
+        """Predict performance category for a single student"""
+        if not self.is_trained:
+            self.train()
+        
+        # Prepare feature vector
+        features = np.array([[
+            student_data.get('attendance_percentage', 75),
+            student_data.get('study_hours', 5),
+            student_data.get('assignment_completion', 70),
+            student_data.get('previous_grades', 70),
+            student_data.get('participation_encoded', 1),
+            student_data.get('support_encoded', 1)
+        ]])
+        
+        # Scale features
+        features_scaled = self.scaler.transform(features)
+        
+        # Predict
+        prediction = self.model.predict(features_scaled)
+        prediction_proba = self.model.predict_proba(features_scaled)
+        
+        # Decode prediction
+        category = self.label_encoder.inverse_transform(prediction)[0]
+        confidence = np.max(prediction_proba) * 100
+        
+        return category, confidence
+    
+    def get_prediction_insights(self, student_data):
+        """Get detailed insights for a student prediction"""
+        category, confidence = self.predict(student_data)
+        
+        insights = {
+            'category': category,
+            'confidence': confidence,
+            'key_factors': [],
+            'recommendations': []
+        }
+        
+        # Identify key factors affecting the prediction
+        if student_data.get('attendance_percentage', 0) < 75:
+            insights['key_factors'].append('Low attendance')
+            insights['recommendations'].append('Improve attendance to boost performance')
+        
+        if student_data.get('study_hours', 0) < 4:
+            insights['key_factors'].append('Insufficient study hours')
+            insights['recommendations'].append('Increase daily study time to at least 4 hours')
+        
+        if student_data.get('assignment_completion', 0) < 70:
+            insights['key_factors'].append('Low assignment completion')
+            insights['recommendations'].append('Complete assignments on time')
+        
+        if student_data.get('previous_grades', 0) < 65:
+            insights['key_factors'].append('Low previous grades')
+            insights['recommendations'].append('Review fundamentals and seek extra help')
+        
+        # Category-specific recommendations
+        if category == 'Poor':
+            insights['recommendations'].append('🚨 Immediate intervention needed')
+            insights['recommendations'].append('Schedule parent-teacher meeting')
+            insights['recommendations'].append('Provide extra tutoring support')
+        elif category == 'Average':
+            insights['recommendations'].append('Focus on weak areas')
+            insights['recommendations'].append('Increase practice and revision')
+        elif category == 'Good':
+            insights['recommendations'].append('Maintain current study habits')
+            insights['recommendations'].append('Consider advanced topics')
+        elif category == 'Excellent':
+            insights['recommendations'].append('🏆 Exceptional performance')
+            insights['recommendations'].append('Consider mentorship opportunities')
+        
+        if not insights['key_factors']:
+            insights['key_factors'].append('Well-balanced academic profile')
+        
+        return insights
+
+# ============================================================
+# STYLED TREEVIEW
+# ============================================================
+def create_styled_treeview(parent, columns, height=15):
+    """Create a styled treeview with highlighted headers"""
+    style = ttk.Style()
+    style.theme_use("default")
+    
+    style.configure("Custom.Treeview.Heading",
+                    background=COLORS["table_header"],
+                    foreground="white",
+                    fieldbackground=COLORS["table_header"],
+                    font=("Segoe UI", 12, "bold"))
+    
+    style.configure("Custom.Treeview",
+                    background=COLORS["surface"],
+                    foreground=COLORS["text"],
+                    fieldbackground=COLORS["surface"],
+                    rowheight=30,
+                    font=("Segoe UI", 11))
+    
+    style.map("Custom.Treeview",
+              background=[("selected", COLORS["primary"])],
+              foreground=[("selected", "white")])
+    
+    tree = ttk.Treeview(parent, columns=columns, show="headings",
+                        style="Custom.Treeview", height=height)
+    
+    for col in columns:
+        tree.heading(col, text=col)
+        tree.column(col, width=150, anchor="center")
+    
+    return tree
+
+# ============================================================
+# AI ADVISOR
+# ============================================================
+class AIAdvisor:
+    def analyze(self, scores, attendance_pct):
+        avg_score = np.mean(list(scores.values())) if scores else 0
+        weak_subjects = [s for s, score in scores.items() if score < 60]
+        
+        insights = []
+        
+        if avg_score >= 85:
+            insights.append(f"🏆 Excellent! Average: {avg_score:.1f}%")
+        elif avg_score >= 70:
+            insights.append(f"👍 Good performance! Average: {avg_score:.1f}%")
+        else:
+            insights.append(f"📚 Needs improvement. Average: {avg_score:.1f}%")
+        
+        if weak_subjects:
+            insights.append(f"⚠️ Focus on: {', '.join(weak_subjects[:3])}")
+        
+        if attendance_pct < 75:
+            insights.append(f"📅 Low attendance ({attendance_pct:.1f}%)")
+        
+        return insights, avg_score
+
+# ============================================================
+# MAIN APP
+# ============================================================
+class SmartStudentSystem(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+        self.title("🎓 Smart Student Management System")
+        self.geometry("1400x850")
+        self.configure(fg_color=COLORS["background"])
+        
+        initialize_data()
+        
+        self.users = load_json(USERS_FILE)
+        self.students = load_json(STUDENTS_FILE)
+        self.performance = load_json(PERFORMANCE_FILE)
+        self.attendance = load_json(ATTENDANCE_FILE)
+        self.settings = load_json(SETTINGS_FILE)
+        
+        self.current_user = None
+        self.current_role = None
+        
+        self.ai_advisor = AIAdvisor()
+        self.ml_predictor = StudentPerformancePredictor()
+        
+        # Train ML model on startup
+        self.ml_predictor.train()
+        
+        self.body = None
+        self.show_login()
+
+    # ============================================================
+    # CSV IMPORT - ENHANCED FOR 1000+ RECORDS
+    # ============================================================
+    def import_csv_from_desktop(self):
+        """Import student data from CSV file selected from desktop"""
+        file_path = filedialog.askopenfilename(
+            title="Select CSV File to Import",
+            initialdir=os.path.expanduser("~/Desktop"),
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")]
+        )
+        
+        if not file_path:
+            return
+        
+        # Show loading dialog
+        loading_dialog = ctk.CTkToplevel(self)
+        loading_dialog.title("Processing CSV Import")
+        loading_dialog.geometry("400x200")
+        loading_dialog.transient(self)
+        loading_dialog.grab_set()
+        loading_dialog.configure(fg_color=COLORS["surface"])
+        
+        ctk.CTkLabel(loading_dialog, text="📥 Importing CSV Data...",
+                     font=("Segoe UI", 18, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=20)
+        
+        progress = ctk.CTkProgressBar(loading_dialog, width=350)
+        progress.pack(pady=10)
+        progress.set(0.1)
+        
+        status_label = ctk.CTkLabel(loading_dialog, text="Reading file...",
+                                    font=("Segoe UI", 12), text_color=COLORS["text"])
+        status_label.pack(pady=5)
+        
+        loading_dialog.update()
+        
+        try:
+            # Read CSV file with robust handling
+            status_label.configure(text="Reading CSV file...")
+            loading_dialog.update()
+            
+            # Read CSV with proper handling of missing values
+            df = pd.read_csv(file_path, na_values=['', 'NULL', 'null', 'None', 'N/A'])
+            
+            # Fill NaN values with appropriate defaults
+            df = df.fillna({
+                'mathematics': 0,
+                'physics': 0,
+                'chemistry': 0,
+                'biology': 0,
+                'english': 0,
+                'computer_science': 0,
+                'attendance': 75,
+                'study_hours': 5,
+                'assignment_completion': 70,
+                'previous_grades': 70
+            })
+            
+            total_rows = len(df)
+            
+            # Check required columns
+            required_columns = ['student_id', 'name', 'grade', 'section', 'parent_contact',
+                               'mathematics', 'physics', 'chemistry', 'biology', 'english',
+                               'computer_science', 'attendance', 'study_hours', 
+                               'assignment_completion', 'previous_grades', 
+                               'participation_level', 'family_support', 'gender', 
+                               'age', 'internet_access']
+            
+            missing_columns = [col for col in required_columns if col not in df.columns]
+            if missing_columns:
+                loading_dialog.destroy()
+                messagebox.showerror("Error", f"CSV missing required columns:\n{', '.join(missing_columns[:5])}\n\n"
+                                     f"Required columns: {', '.join(required_columns)}")
+                return
+            
+            status_label.configure(text=f"Processing {total_rows} records...")
+            loading_dialog.update()
+            
+            # Clear existing data
+            self.students = {}
+            self.performance = {}
+            self.attendance = {}
+            
+            # Import each row with error handling
+            successful_imports = 0
+            failed_imports = 0
+            
+            for idx, (_, row) in enumerate(df.iterrows()):
+                # Update progress
+                progress.set((idx + 1) / total_rows)
+                if idx % 100 == 0:
+                    status_label.configure(text=f"Processing record {idx+1}/{total_rows}...")
+                    loading_dialog.update()
+                
+                try:
+                    # Clean and validate student_id
+                    student_id = str(row['student_id']).strip()
+                    if not student_id or pd.isna(student_id):
+                        student_id = f"IMP{idx+1:03d}"
+                    
+                    # Safe conversion functions
+                    def safe_float(val, default=0):
+                        try:
+                            if pd.isna(val):
+                                return default
+                            return float(val)
+                        except (ValueError, TypeError):
+                            return default
+                    
+                    def safe_str(val, default=""):
+                        try:
+                            if pd.isna(val):
+                                return default
+                            return str(val).strip()
+                        except (ValueError, TypeError):
+                            return default
+                    
+                    # Student info
+                    self.students[student_id] = {
+                        "name": safe_str(row['name'], f"Student {idx+1}"),
+                        "grade": safe_str(row['grade'], "1"),
+                        "section": safe_str(row['section'], "A"),
+                        "parent_contact": safe_str(row['parent_contact'], f"{student_id}@email.com"),
+                        "enrollment_date": datetime.now().strftime("%Y-%m-%d"),
+                        "status": "active"
+                    }
+                    
+                    # Performance scores with safe conversion
+                    scores = {
+                        "Mathematics": safe_float(row['mathematics'], 70),
+                        "Physics": safe_float(row['physics'], 70),
+                        "Chemistry": safe_float(row['chemistry'], 70),
+                        "Biology": safe_float(row['biology'], 70),
+                        "English": safe_float(row['english'], 70),
+                        "Computer Science": safe_float(row['computer_science'], 70)
+                    }
+                    
+                    self.performance[student_id] = {
+                        "scores": scores,
+                        "performance_history": [float(np.mean(list(scores.values())))],
+                        "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    }
+                    
+                    # Attendance with safe conversion
+                    attendance_val = safe_float(row['attendance'], 75)
+                    attendance_val = max(0, min(100, attendance_val))  # Clamp to 0-100
+                    self.attendance[student_id] = {
+                        "present": int(attendance_val * 0.4),
+                        "total": 40,
+                        "percentage": attendance_val
+                    }
+                    
+                    successful_imports += 1
+                    
+                except Exception as e:
+                    failed_imports += 1
+                    print(f"⚠️ Error importing row {idx+1}: {str(e)}")
+                    continue
+            
+            # Save to JSON files
+            status_label.configure(text="Saving data...")
+            loading_dialog.update()
+            
+            save_json(STUDENTS_FILE, self.students)
+            save_json(PERFORMANCE_FILE, self.performance)
+            save_json(ATTENDANCE_FILE, self.attendance)
+            
+            # Train ML model with CSV data if we have enough records
+            if successful_imports > 10:
+                status_label.configure(text="Training ML model with CSV data...")
+                loading_dialog.update()
+                
+                try:
+                    # Prepare data for ML training
+                    ml_df = pd.DataFrame()
+                    ml_data = []
+                    
+                    for sid in self.students.keys():
+                        if sid in self.performance and sid in self.attendance:
+                            scores = self.performance[sid].get('scores', {})
+                            avg_score = np.mean(list(scores.values())) if scores else 70
+                            
+                            ml_data.append({
+                                'student_id': sid,
+                                'attendance': self.attendance[sid].get('percentage', 75),
+                                'study_hours': 5,  # Default value
+                                'assignment_completion': avg_score,
+                                'previous_grades': avg_score,
+                                'participation_level': 'Medium',
+                                'family_support': 'Medium',
+                                'gender': 'Male',
+                                'age': 15,
+                                'internet_access': 'Yes'
+                            })
+                    
+                    if ml_data:
+                        ml_df = pd.DataFrame(ml_data)
+                        accuracy, importance = self.ml_predictor.train_from_csv_data(ml_df)
+                        
+                        if accuracy:
+                            status_label.configure(text=f"ML Model trained! Accuracy: {accuracy*100:.2f}%")
+                            loading_dialog.update()
+                        
+                        # Save ML data
+                        save_json(ML_DATA_FILE, {
+                            "total_records": successful_imports,
+                            "training_date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "model_accuracy": float(accuracy) if accuracy else 0,
+                            "features_used": self.ml_predictor.feature_names
+                        })
+                except Exception as e:
+                    print(f"⚠️ ML training error: {str(e)}")
+            
+            loading_dialog.destroy()
+            
+            # Show success message
+            result = messagebox.askyesno(
+                "Import Successful",
+                f"✅ Successfully imported {successful_imports} students!\n"
+                f"❌ Failed imports: {failed_imports}\n\n"
+                f"📊 Statistics:\n"
+                f"• Total Students: {len(self.students)}\n"
+                f"• Grades: {sorted(set(s['grade'] for s in self.students.values()))}\n\n"
+                f"Would you like to refresh the dashboard now?"
+            )
+            
+            if result:
+                if self.current_role == "admin":
+                    self.show_admin_dashboard()
+                else:
+                    self.show_teacher_dashboard()
+                
+        except Exception as e:
+            loading_dialog.destroy()
+            messagebox.showerror("Import Error", f"Failed to import CSV:\n{str(e)}\n\n"
+                                 f"Tip: Make sure all numeric columns contain valid numbers.\n"
+                                 f"Empty values will be replaced with defaults.")
+
+    # ============================================================
+    # LOGIN SCREEN
+    # ============================================================
+    def show_login(self):
+        self.clear()
+        
+        container = ctk.CTkFrame(self, fg_color=COLORS["primary"])
+        container.pack(fill="both", expand=True)
+        
+        card = ctk.CTkFrame(container, width=550, height=650, corner_radius=25, fg_color=COLORS["surface"])
+        card.pack(expand=True)
+        card.pack_propagate(False)
+        
+        ctk.CTkLabel(card, text="🎓", font=("Segoe UI", 60), text_color=COLORS["accent"]).pack(pady=(40, 10))
+        ctk.CTkLabel(card, text="Smart Student Management", font=("Segoe UI", 22, "bold"), text_color=COLORS["text"]).pack()
+        ctk.CTkLabel(card, text="AI-Powered Performance Analysis & Prediction", font=("Segoe UI", 12), text_color=COLORS["secondary"]).pack(pady=(0, 30))
+        
+        tabs = ctk.CTkTabview(card, width=450, height=420, corner_radius=15)
+        tabs.pack(pady=10, padx=30)
+        
+        login_tab = tabs.add("🔐 Sign In")
+        signup_tab = tabs.add("📝 Sign Up")
+        
+        # LOGIN TAB
+        ctk.CTkLabel(login_tab, text="Welcome Back!", font=("Segoe UI", 18, "bold"), text_color=COLORS["accent"]).pack(pady=(20, 15))
+        
+        self.login_user = ctk.CTkEntry(login_tab, placeholder_text="Username", width=320, height=45,
+                                       fg_color=COLORS["surface"], text_color=COLORS["text"])
+        self.login_user.pack(pady=8)
+        
+        self.login_pass = ctk.CTkEntry(login_tab, placeholder_text="Password", show="*", width=320, height=45,
+                                       fg_color=COLORS["surface"], text_color=COLORS["text"])
+        self.login_pass.pack(pady=8)
+        
+        ctk.CTkButton(login_tab, text="Login", height=45, width=200, command=self.login,
+                      fg_color=COLORS["secondary"], hover_color=COLORS["accent"],
+                      font=("Segoe UI", 14, "bold")).pack(pady=20)
+        
+        demo_frame = ctk.CTkFrame(login_tab, fg_color="transparent")
+        demo_frame.pack(pady=10)
+        ctk.CTkLabel(demo_frame, text="Demo Account:", font=("Segoe UI", 10, "bold"), text_color=COLORS["success"]).pack()
+        ctk.CTkLabel(demo_frame, text="admin / admin123", font=("Segoe UI", 9), text_color=COLORS["text"]).pack()
+        
+        # SIGNUP TAB
+        ctk.CTkLabel(signup_tab, text="Teacher Registration", font=("Segoe UI", 18, "bold"), text_color=COLORS["accent"]).pack(pady=(20, 15))
+        
+        self.reg_user = ctk.CTkEntry(signup_tab, placeholder_text="Username", width=320, height=45,
+                                     fg_color=COLORS["surface"], text_color=COLORS["text"])
+        self.reg_user.pack(pady=8)
+        
+        self.reg_pass = ctk.CTkEntry(signup_tab, placeholder_text="Password", show="*", width=320, height=45,
+                                     fg_color=COLORS["surface"], text_color=COLORS["text"])
+        self.reg_pass.pack(pady=8)
+        
+        self.reg_confirm = ctk.CTkEntry(signup_tab, placeholder_text="Confirm Password", show="*", width=320, height=45,
+                                        fg_color=COLORS["surface"], text_color=COLORS["text"])
+        self.reg_confirm.pack(pady=8)
+        
+        ctk.CTkButton(signup_tab, text="CREATE ACCOUNT", height=45, width=250, command=self.teacher_signup,
+                      fg_color=COLORS["success"], hover_color=COLORS["primary"],
+                      font=("Segoe UI", 14, "bold")).pack(pady=20)
+        
+        info_label = ctk.CTkLabel(signup_tab, text="📝 Only teachers can sign up\nAdmin accounts are created by existing admins",
+                                  font=("Segoe UI", 10), text_color=COLORS["info"])
+        info_label.pack(pady=10)
+    
+    def teacher_signup(self):
+        u = self.reg_user.get().strip()
+        p = self.reg_pass.get().strip()
+        c = self.reg_confirm.get().strip()
+        
+        if not u or not p:
+            messagebox.showerror("Error", "Please fill all fields")
+            return
+        
+        if p != c:
+            messagebox.showerror("Error", "Passwords do not match")
+            return
+        
+        if len(p) < 4:
+            messagebox.showerror("Error", "Password must be at least 4 characters")
+            return
+        
+        if u in self.users:
+            messagebox.showerror("Error", "Username already exists")
+            return
+        
+        self.users[u] = {
+            "password": p,
+            "role": "teacher",
+            "status": "active",
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        }
+        
+        save_json(USERS_FILE, self.users)
+        messagebox.showinfo("Success", f"Teacher account created!\nUsername: {u}\nPlease login.")
+        
+        self.reg_user.delete(0, 'end')
+        self.reg_pass.delete(0, 'end')
+        self.reg_confirm.delete(0, 'end')
+    
+    def login(self):
+        u = self.login_user.get().strip()
+        p = self.login_pass.get().strip()
+        
+        self.users = load_json(USERS_FILE)
+        ud = self.users.get(u)
+        
+        if not ud:
+            messagebox.showerror("Error", "User not found")
+            return
+        
+        if ud["password"] != p:
+            messagebox.showerror("Error", "Invalid password")
+            return
+        
+        if ud.get("status") == "blocked":
+            messagebox.showerror("Error", "Your account has been blocked. Contact admin.")
+            return
+        
+        self.current_user = u
+        self.current_role = ud.get("role")
+        
+        if self.current_role == "admin":
+            self.show_admin_dashboard()
+        else:
+            self.show_teacher_dashboard()
+
+    # ============================================================
+    # ADMIN DASHBOARD
+    # ============================================================
+    def show_admin_dashboard(self):
+        self.clear()
+        
+        # Header
+        header = ctk.CTkFrame(self, height=70, fg_color=COLORS["primary"], corner_radius=0)
+        header.pack(fill="x")
+        
+        ctk.CTkLabel(header, text="🎓 Smart Student Management System",
+                     text_color=COLORS["text"], font=("Segoe UI", 22, "bold")).pack(side="left", padx=30)
+        ctk.CTkLabel(header, text=f"👑 Admin: {self.current_user}",
+                     text_color=COLORS["secondary"], font=("Segoe UI", 12)).pack(side="left", padx=20)
+        
+        right_frame = ctk.CTkFrame(header, fg_color="transparent")
+        right_frame.pack(side="right", padx=20)
+        
+        ctk.CTkButton(right_frame, text="👤 Profile", fg_color=COLORS["info"], width=100,
+                      command=self.update_profile).pack(side="left", padx=5)
+        ctk.CTkButton(right_frame, text="🚪 Logout", fg_color=COLORS["danger"], width=100,
+                      command=self.logout).pack(side="left", padx=5)
+        
+        # Main content
+        main_frame = ctk.CTkScrollableFrame(self, fg_color=COLORS["background"])
+        main_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        
+        ctk.CTkLabel(main_frame, text="Admin Dashboard", font=("Segoe UI", 32, "bold"),
+                     text_color=COLORS["accent"]).pack(anchor="w", pady=(0, 20))
+        
+        # Stats
+        stats_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        stats_frame.pack(fill="x", pady=10)
+        
+        total_students = len(self.students)
+        all_scores = []
+        for perf in self.performance.values():
+            all_scores.extend(perf.get("scores", {}).values())
+        avg_score = np.mean(all_scores) if all_scores else 0
+        avg_attendance = np.mean([a.get("percentage", 0) for a in self.attendance.values()]) if self.attendance else 0
+        
+        ml_status = "✅ Active" if self.ml_predictor.is_trained else "⚠️ Not Trained"
+        ml_accuracy = f"{self.ml_predictor.accuracy*100:.1f}%" if self.ml_predictor.is_trained else "N/A"
+        training_data = self.ml_predictor.training_data_count if self.ml_predictor.is_trained else 0
+        
+        stat_cards = [
+            ("👥 Total Students", total_students, COLORS["info"]),
+            ("📊 Average Score", f"{avg_score:.1f}%", COLORS["success"]),
+            ("📅 Attendance", f"{avg_attendance:.1f}%", COLORS["warning"]),
+            ("🤖 ML Model", ml_status, COLORS["secondary"]),
+            ("📈 ML Accuracy", ml_accuracy, COLORS["accent"]),
+            ("📚 Training Data", training_data, COLORS["primary"])
+        ]
+        
+        for title, value, color in stat_cards:
+            card = ctk.CTkFrame(stats_frame, height=100, corner_radius=15, fg_color=COLORS["surface"])
+            card.pack(side="left", expand=True, fill="x", padx=5)
+            ctk.CTkLabel(card, text=title, font=("Segoe UI", 11), text_color=COLORS["text"]).pack(pady=(10, 2))
+            ctk.CTkLabel(card, text=str(value), font=("Segoe UI", 22, "bold"), text_color=color).pack()
+        
+        # Action Cards
+        ctk.CTkLabel(main_frame, text="Quick Actions", font=("Segoe UI", 22, "bold"),
+                     text_color=COLORS["text"]).pack(anchor="w", pady=(30, 15))
+        
+        actions_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        actions_frame.pack(fill="x", pady=10)
+        
+        admin_actions = [
+            ("👥 Manage Students", "Add, edit, block students", COLORS["info"], self.show_students_management),
+            ("📊 Performance", "View analytics & charts", COLORS["success"], self.show_performance_analytics),
+            ("🤖 AI Reports", "AI-powered insights", COLORS["secondary"], self.show_ai_reports),
+            ("📅 Attendance", "Track attendance", COLORS["warning"], self.show_attendance_management),
+            ("📈 Rankings", "Class rankings", COLORS["accent"], lambda: self.show_rankings("admin")),
+            ("👥 User Mgmt", "Manage & block teachers", COLORS["primary"], self.show_user_management),
+            ("⚙️ Settings", "System settings", COLORS["surface"], self.show_settings),
+            ("📥 Import CSV", "Import from desktop", COLORS["success"], self.import_csv_from_desktop),
+            ("🤖 ML Predict", "AI performance prediction", COLORS["info"], self.show_ml_prediction)
+        ]
+        
+        for title, desc, color, cmd in admin_actions:
+            card = ctk.CTkFrame(actions_frame, height=150, corner_radius=15, fg_color=COLORS["surface"])
+            card.pack(side="left", expand=True, fill="x", padx=10, pady=10)
+            ctk.CTkLabel(card, text=title, font=("Segoe UI", 16, "bold"), text_color=color).pack(pady=(15, 5))
+            ctk.CTkLabel(card, text=desc, font=("Segoe UI", 10), text_color=COLORS["text"], wraplength=160).pack()
+            ctk.CTkButton(card, text="Open", fg_color=color, height=35, width=100,
+                          command=cmd, font=("Segoe UI", 12, "bold")).pack(pady=(10, 15))
+
+    # ============================================================
+    # TEACHER DASHBOARD
+    # ============================================================
+    def show_teacher_dashboard(self):
+        self.clear()
+        
+        header = ctk.CTkFrame(self, height=70, fg_color=COLORS["primary"], corner_radius=0)
+        header.pack(fill="x")
+        
+        ctk.CTkLabel(header, text="🎓 Smart Student Management System",
+                     text_color=COLORS["text"], font=("Segoe UI", 22, "bold")).pack(side="left", padx=30)
+        ctk.CTkLabel(header, text=f"👨‍🏫 Teacher: {self.current_user}",
+                     text_color=COLORS["secondary"], font=("Segoe UI", 12)).pack(side="left", padx=20)
+        
+        right_frame = ctk.CTkFrame(header, fg_color="transparent")
+        right_frame.pack(side="right", padx=20)
+        
+        ctk.CTkButton(right_frame, text="👤 Profile", fg_color=COLORS["info"], width=100,
+                      command=self.update_profile).pack(side="left", padx=5)
+        ctk.CTkButton(right_frame, text="🚪 Logout", fg_color=COLORS["danger"], width=100,
+                      command=self.logout).pack(side="left", padx=5)
+        
+        main_frame = ctk.CTkScrollableFrame(self, fg_color=COLORS["background"])
+        main_frame.pack(fill="both", expand=True, padx=20, pady=20)
+        
+        ctk.CTkLabel(main_frame, text="Teacher Dashboard", font=("Segoe UI", 32, "bold"),
+                     text_color=COLORS["accent"]).pack(anchor="w", pady=(0, 20))
+        
+        stats_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        stats_frame.pack(fill="x", pady=10)
+        
+        total_students = len(self.students)
+        all_scores = []
+        for perf in self.performance.values():
+            all_scores.extend(perf.get("scores", {}).values())
+        avg_score = np.mean(all_scores) if all_scores else 0
+        
+        stat_cards = [
+            ("👥 Total Students", total_students, COLORS["info"]),
+            ("📊 School Avg", f"{avg_score:.1f}%", COLORS["success"]),
+            ("📚 Grades", "1-12", COLORS["warning"]),
+            ("🎯 Subjects", "6", COLORS["secondary"])
+        ]
+        
+        for title, value, color in stat_cards:
+            card = ctk.CTkFrame(stats_frame, height=120, corner_radius=15, fg_color=COLORS["surface"])
+            card.pack(side="left", expand=True, fill="x", padx=10)
+            ctk.CTkLabel(card, text=title, font=("Segoe UI", 13), text_color=COLORS["text"]).pack(pady=(15, 5))
+            ctk.CTkLabel(card, text=str(value), font=("Segoe UI", 28, "bold"), text_color=color).pack()
+        
+        ctk.CTkLabel(main_frame, text="Quick Actions", font=("Segoe UI", 22, "bold"),
+                     text_color=COLORS["text"]).pack(anchor="w", pady=(30, 15))
+        
+        actions_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+        actions_frame.pack(fill="x", pady=10)
+        
+        teacher_actions = [
+            ("👥 View Students", "Browse students by grade", COLORS["info"], self.show_teacher_students),
+            ("📊 Performance", "View analytics", COLORS["success"], self.show_performance_analytics),
+            ("🤖 AI Reports", "AI insights", COLORS["secondary"], self.show_ai_reports),
+            ("📈 Rankings", "Class rankings", COLORS["accent"], lambda: self.show_rankings("teacher")),
+            ("🤖 ML Predict", "AI performance prediction", COLORS["info"], self.show_ml_prediction)
+        ]
+        
+        for title, desc, color, cmd in teacher_actions:
+            card = ctk.CTkFrame(actions_frame, height=150, corner_radius=15, fg_color=COLORS["surface"])
+            card.pack(side="left", expand=True, fill="x", padx=10, pady=10)
+            ctk.CTkLabel(card, text=title, font=("Segoe UI", 18, "bold"), text_color=color).pack(pady=(15, 5))
+            ctk.CTkLabel(card, text=desc, font=("Segoe UI", 11), text_color=COLORS["text"], wraplength=180).pack()
+            ctk.CTkButton(card, text="Open", fg_color=color, height=35, width=120,
+                          command=cmd, font=("Segoe UI", 12, "bold")).pack(pady=(10, 15))
+
+    # ============================================================
+    # ML PREDICTION - WITHOUT CUSTOM DATA INPUT
+    # ============================================================
+    def show_ml_prediction(self):
+        self.clear()
+        
+        # Create main scrollable frame
+        self.body = ctk.CTkScrollableFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True, padx=0, pady=0)
+        
+        # Back button
+        back_cmd = self.show_admin_dashboard if self.current_role == "admin" else self.show_teacher_dashboard
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100, command=back_cmd)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="🤖 ML Performance Prediction", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["info"]).pack(pady=10)
+        
+        # Model info
+        info_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        info_frame.pack(fill="x", padx=20, pady=10)
+        
+        model_status = "✅ Trained" if self.ml_predictor.is_trained else "⚠️ Not Trained"
+        accuracy = f"{self.ml_predictor.accuracy*100:.1f}%" if self.ml_predictor.is_trained else "N/A"
+        training_data = self.ml_predictor.training_data_count if self.ml_predictor.is_trained else 0
+        
+        ctk.CTkLabel(info_frame, text=f"Model Status: {model_status} | Accuracy: {accuracy} | Training Records: {training_data}",
+                     font=("Segoe UI", 14), text_color=COLORS["text"]).pack(pady=10)
+        
+        # ======== SELECT STUDENT SECTION ========
+        select_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        select_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(select_frame, text="Select Student for Prediction:", font=("Segoe UI", 16, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        active_students = {sid: data for sid, data in self.students.items() if data.get('status') == 'active'}
+        student_list = [f"{sid} - {data['name']} (Grade {data['grade']})" for sid, data in active_students.items()]
+        
+        # Student selection variable
+        self.selected_student_var = ctk.StringVar()
+        
+        if student_list:
+            self.selected_student_var.set(student_list[0])
+            student_menu = ctk.CTkOptionMenu(select_frame, values=student_list, 
+                                             variable=self.selected_student_var, width=450)
+            student_menu.pack(pady=10)
+        else:
+            ctk.CTkLabel(select_frame, text="No active students found!", 
+                         font=("Segoe UI", 14), text_color=COLORS["danger"]).pack(pady=20)
+        
+        # ======== PREDICT BUTTON ========
+        btn_frame = ctk.CTkFrame(self.body, fg_color="transparent")
+        btn_frame.pack(pady=15)
+        
+        ctk.CTkButton(btn_frame, text="🔮 Predict Performance", 
+                      fg_color=COLORS["info"],
+                      command=self.make_ml_prediction, 
+                      height=50, width=300,
+                      font=("Segoe UI", 16, "bold")).pack(side="left", padx=10)
+        
+        ctk.CTkButton(btn_frame, text="📊 Feature Importance", fg_color=COLORS["accent"],
+                      command=self.show_feature_importance, height=50, width=250,
+                      font=("Segoe UI", 16, "bold")).pack(side="left", padx=10)
+        
+        # ======== RESULTS FRAME ========
+        self.result_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        self.result_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        # Set a minimum height for the results frame
+        self.result_frame.configure(height=400)
+        
+        # Show initial message
+        self.show_initial_prediction_message()
+
+    def show_initial_prediction_message(self):
+        """Show initial message in prediction results frame"""
+        for widget in self.result_frame.winfo_children():
+            widget.destroy()
+        
+        # Create a centered frame for the message
+        center_frame = ctk.CTkFrame(self.result_frame, fg_color="transparent")
+        center_frame.pack(expand=True, fill="both")
+        
+        ctk.CTkLabel(center_frame, text="🔮 Select a student from the dropdown\nand click 'Predict Performance'",
+                     font=("Segoe UI", 20), text_color=COLORS["text"]).pack(expand=True)
+        
+        ctk.CTkLabel(center_frame, text="The AI model will analyze the student's data and predict their performance category",
+                     font=("Segoe UI", 14), text_color=COLORS["secondary"]).pack(pady=10)
+
+    def make_ml_prediction(self):
+        """Make ML prediction and display results"""
+        # Clear previous results
+        for widget in self.result_frame.winfo_children():
+            widget.destroy()
+        
+        try:
+            # Check if model is trained
+            if not self.ml_predictor.is_trained:
+                ctk.CTkLabel(self.result_frame, text="⚠️ ML Model is not trained!\nPlease import data or restart the application.",
+                             font=("Segoe UI", 16), text_color=COLORS["danger"]).pack(expand=True)
+                return
+            
+            # Get selected student
+            selected = self.selected_student_var.get() if hasattr(self, 'selected_student_var') else None
+            
+            if not selected or " - " not in selected:
+                ctk.CTkLabel(self.result_frame, text="⚠️ Please select a student from the dropdown!",
+                             font=("Segoe UI", 16), text_color=COLORS["warning"]).pack(expand=True)
+                return
+            
+            # Use selected student data
+            sid = selected.split(" - ")[0]
+            student_data = self.students.get(sid)
+            if not student_data:
+                ctk.CTkLabel(self.result_frame, text=f"Student {sid} not found!",
+                             font=("Segoe UI", 16), text_color=COLORS["danger"]).pack(expand=True)
+                return
+            
+            perf_data = self.performance.get(sid, {})
+            att_data = self.attendance.get(sid, {})
+            
+            scores = perf_data.get("scores", {})
+            avg_prev = np.mean(list(scores.values())) if scores else 70
+            attendance = att_data.get("percentage", 75)
+            
+            input_data = {
+                'attendance_percentage': attendance,
+                'study_hours': 5,
+                'assignment_completion': avg_prev,
+                'previous_grades': avg_prev,
+                'participation_encoded': 1,
+                'support_encoded': 1
+            }
+            
+            display_name = student_data.get('name', sid)
+            display_grade = student_data.get('grade', 'N/A')
+            display_section = student_data.get('section', '')
+            
+            # Make prediction
+            prediction, confidence = self.ml_predictor.predict(input_data)
+            insights = self.ml_predictor.get_prediction_insights(input_data)
+            
+            # Display results
+            self.display_prediction_results(display_name, display_grade, display_section, 
+                                          prediction, confidence, insights, input_data, scores)
+            
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            print(f"Error in prediction: {error_msg}")
+            ctk.CTkLabel(self.result_frame, text=f"❌ Error making prediction:\n{str(e)}",
+                         font=("Segoe UI", 14), text_color=COLORS["danger"]).pack(expand=True)
+
+    def display_prediction_results(self, name, grade, section, prediction, confidence, insights, input_data, scores):
+        """Display prediction results in the result frame"""
+        
+        # Create a scrollable frame inside the results frame for long content
+        results_container = ctk.CTkScrollableFrame(self.result_frame, fg_color="transparent")
+        results_container.pack(fill="both", expand=True, padx=5, pady=5)
+        
+        # Header with student info
+        result_header = ctk.CTkFrame(results_container, fg_color=COLORS["primary"], corner_radius=10)
+        result_header.pack(fill="x", padx=10, pady=10)
+        
+        ctk.CTkLabel(result_header, text=f"📊 Prediction Results", 
+                     font=("Segoe UI", 20, "bold"), text_color=COLORS["accent"]).pack(pady=5)
+        
+        ctk.CTkLabel(result_header, text=f"Student: {name} | Grade: {grade}{section}",
+                     font=("Segoe UI", 16), text_color=COLORS["text"]).pack(pady=5)
+        
+        # Category with color
+        category_colors = {
+            'Excellent': COLORS["success"],
+            'Good': COLORS["info"],
+            'Average': COLORS["warning"],
+            'Poor': COLORS["danger"]
+        }
+        cat_color = category_colors.get(prediction, COLORS["secondary"])
+        
+        # Main prediction
+        pred_frame = ctk.CTkFrame(results_container, fg_color=COLORS["surface"], corner_radius=10)
+        pred_frame.pack(fill="x", padx=10, pady=5)
+        
+        # Big prediction display
+        pred_display = ctk.CTkFrame(pred_frame, fg_color=cat_color, corner_radius=10)
+        pred_display.pack(pady=10, padx=10, fill="x")
+        
+        ctk.CTkLabel(pred_display, text=f"{prediction}", 
+                     font=("Segoe UI", 36, "bold"), text_color="white").pack(pady=10)
+        
+        ctk.CTkLabel(pred_frame, text=f"Confidence: {confidence:.1f}%",
+                     font=("Segoe UI", 16), text_color=COLORS["text"]).pack(pady=5)
+        
+        # Current Scores
+        if scores:
+            score_frame = ctk.CTkFrame(results_container, fg_color=COLORS["surface"], corner_radius=10)
+            score_frame.pack(fill="x", padx=10, pady=5)
+            
+            ctk.CTkLabel(score_frame, text="📚 Current Subject Scores", 
+                         font=("Segoe UI", 14, "bold"), text_color=COLORS["accent"]).pack(anchor="w", padx=10, pady=(10, 5))
+            
+            score_text = ""
+            for subject, score in scores.items():
+                emoji = "🟢" if score >= 80 else "🟡" if score >= 60 else "🔴"
+                score_text += f"{emoji} {subject}: {score:.1f}%  "
+            
+            ctk.CTkLabel(score_frame, text=score_text, font=("Segoe UI", 12),
+                         text_color=COLORS["text"]).pack(anchor="w", padx=20, pady=5)
+        
+        # Input data summary
+        data_frame = ctk.CTkFrame(results_container, fg_color=COLORS["surface"], corner_radius=10)
+        data_frame.pack(fill="x", padx=10, pady=5)
+        
+        ctk.CTkLabel(data_frame, text="📋 Input Data Summary", 
+                     font=("Segoe UI", 14, "bold"), text_color=COLORS["accent"]).pack(anchor="w", padx=10, pady=(10, 5))
+        
+        data_text = f"Attendance: {input_data['attendance_percentage']:.1f}% | "
+        data_text += f"Study Hours: {input_data['study_hours']:.1f} hrs | "
+        data_text += f"Assignment: {input_data['assignment_completion']:.1f}% | "
+        data_text += f"Previous Grade: {input_data['previous_grades']:.1f}%"
+        
+        ctk.CTkLabel(data_frame, text=data_text, font=("Segoe UI", 12),
+                     text_color=COLORS["text"]).pack(anchor="w", padx=20, pady=5)
+        
+        # Key Factors
+        factor_frame = ctk.CTkFrame(results_container, fg_color=COLORS["surface"], corner_radius=10)
+        factor_frame.pack(fill="x", padx=10, pady=5)
+        
+        ctk.CTkLabel(factor_frame, text="🔍 Key Factors Identified", 
+                     font=("Segoe UI", 14, "bold"), text_color=COLORS["warning"]).pack(anchor="w", padx=10, pady=(10, 5))
+        
+        if insights['key_factors']:
+            for factor in insights['key_factors']:
+                ctk.CTkLabel(factor_frame, text=f"• {factor}", font=("Segoe UI", 12),
+                             text_color=COLORS["text"]).pack(anchor="w", padx=20, pady=2)
+        else:
+            ctk.CTkLabel(factor_frame, text="• Well-balanced academic profile", 
+                         font=("Segoe UI", 12), text_color=COLORS["text"]).pack(anchor="w", padx=20, pady=2)
+        
+        # Recommendations
+        rec_frame = ctk.CTkFrame(results_container, fg_color=COLORS["surface"], corner_radius=10)
+        rec_frame.pack(fill="x", padx=10, pady=5)
+        
+        ctk.CTkLabel(rec_frame, text="💡 Recommendations", 
+                     font=("Segoe UI", 14, "bold"), text_color=COLORS["secondary"]).pack(anchor="w", padx=10, pady=(10, 5))
+        
+        if insights['recommendations']:
+            for rec in insights['recommendations']:
+                ctk.CTkLabel(rec_frame, text=f"• {rec}", font=("Segoe UI", 12),
+                             text_color=COLORS["text"]).pack(anchor="w", padx=20, pady=2)
+        
+        # Bottom actions
+        action_frame = ctk.CTkFrame(results_container, fg_color="transparent")
+        action_frame.pack(pady=10)
+        
+        ctk.CTkButton(action_frame, text="🔄 Predict Another", fg_color=COLORS["info"],
+                      command=self.make_ml_prediction, height=40, width=180,
+                      font=("Segoe UI", 14, "bold")).pack(side="left", padx=5)
+        
+        ctk.CTkButton(action_frame, text="📊 Feature Importance", fg_color=COLORS["accent"],
+                      command=self.show_feature_importance, height=40, width=180,
+                      font=("Segoe UI", 14, "bold")).pack(side="left", padx=5)
+
+    # ============================================================
+    # FEATURE IMPORTANCE
+    # ============================================================
+    def show_feature_importance(self):
+        if not self.ml_predictor.is_trained:
+            messagebox.showerror("Error", "ML Model not trained yet!")
+            return
+        
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Feature Importance Analysis")
+        dialog.geometry("600x500")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=COLORS["background"])
+        
+        ctk.CTkLabel(dialog, text="📊 Feature Importance Analysis",
+                     font=("Segoe UI", 20, "bold"), text_color=COLORS["accent"]).pack(pady=15)
+        
+        chart_frame = ctk.CTkFrame(dialog, fg_color=COLORS["surface"], corner_radius=15)
+        chart_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        # Create chart
+        fig, ax = plt.subplots(figsize=(8, 5))
+        fig.patch.set_facecolor(COLORS["surface"])
+        ax.set_facecolor(COLORS["surface"])
+        
+        importance_df = self.ml_predictor.feature_importance
+        
+        colors = [COLORS["info"], COLORS["success"], COLORS["warning"], COLORS["secondary"], COLORS["accent"], COLORS["primary"]]
+        bars = ax.barh(importance_df['feature'], importance_df['importance'], color=colors[:len(importance_df)])
+        
+        ax.set_xlabel('Importance Score', color=COLORS["text"])
+        ax.set_title('Feature Importance for Student Performance Prediction',
+                     color=COLORS["accent"], fontsize=14, fontweight='bold')
+        ax.tick_params(colors=COLORS["text"])
+        ax.invert_yaxis()
+        
+        for bar, imp in zip(bars, importance_df['importance']):
+            ax.text(bar.get_width() + 0.01, bar.get_y() + bar.get_height()/2,
+                    f'{imp:.3f}', va='center', color=COLORS["text"])
+        
+        canvas = FigureCanvasTkAgg(fig, chart_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=10)
+        
+        info_label = ctk.CTkLabel(dialog, text="💡 Higher importance indicates stronger influence on student performance",
+                                  font=("Segoe UI", 12), text_color=COLORS["info"])
+        info_label.pack(pady=5)
+        
+        ctk.CTkButton(dialog, text="Close", fg_color=COLORS["danger"],
+                      command=dialog.destroy, height=35, width=100).pack(pady=10)
+
+    # ============================================================
+    # STUDENT MANAGEMENT
+    # ============================================================
+    def show_students_management(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100,
+                                 command=self.show_admin_dashboard)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="👥 Student Management", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        # Add Student Form
+        add_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        add_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(add_frame, text="➕ Add New Student", font=("Segoe UI", 18, "bold"),
+                     text_color=COLORS["success"]).pack(pady=10)
+        
+        form_frame = ctk.CTkFrame(add_frame, fg_color="transparent")
+        form_frame.pack(pady=10)
+        
+        ctk.CTkLabel(form_frame, text="Name:").grid(row=0, column=0, padx=5, pady=5)
+        self.new_name = ctk.CTkEntry(form_frame, width=150)
+        self.new_name.grid(row=0, column=1, padx=5, pady=5)
+        
+        ctk.CTkLabel(form_frame, text="Grade:").grid(row=0, column=2, padx=5, pady=5)
+        self.new_grade = ctk.CTkOptionMenu(form_frame, values=[str(i) for i in range(1, 13)], width=100)
+        self.new_grade.grid(row=0, column=3, padx=5, pady=5)
+        self.new_grade.set("1")
+        
+        ctk.CTkLabel(form_frame, text="Section:").grid(row=0, column=4, padx=5, pady=5)
+        self.new_section = ctk.CTkOptionMenu(form_frame, values=['A', 'B', 'C'], width=80)
+        self.new_section.grid(row=0, column=5, padx=5, pady=5)
+        self.new_section.set("A")
+        
+        def add_student():
+            name = self.new_name.get().strip()
+            if not name:
+                messagebox.showerror("Error", "Name required")
+                return
+            
+            new_id = f"STU{len(self.students) + 1:03d}"
+            self.students[new_id] = {
+                "name": name,
+                "grade": self.new_grade.get(),
+                "section": self.new_section.get(),
+                "parent_contact": f"{new_id}@email.com",
+                "enrollment_date": datetime.now().strftime("%Y-%m-%d"),
+                "status": "active"
+            }
+            
+            default_scores = {s["name"]: 70.0 for s in [{"name": "Mathematics"}, {"name": "Physics"}, {"name": "Chemistry"},
+                                                        {"name": "Biology"}, {"name": "English"}, {"name": "Computer Science"}]}
+            self.performance[new_id] = {"scores": default_scores, "performance_history": [70.0], "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            self.attendance[new_id] = {"present": 0, "total": 40, "percentage": 0.0}
+            
+            save_json(STUDENTS_FILE, self.students)
+            save_json(PERFORMANCE_FILE, self.performance)
+            save_json(ATTENDANCE_FILE, self.attendance)
+            
+            messagebox.showinfo("Success", f"Student {name} added!\n\nNote: Attendance is set to 0%. Please update attendance in Attendance Management section.")
+            
+            self.new_name.delete(0, 'end')
+            refresh_table()
+        
+        ctk.CTkButton(add_frame, text="Add Student", fg_color=COLORS["success"], command=add_student).pack(pady=10)
+        
+        # Students Table
+        table_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        table_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        columns = ("ID", "Name", "Grade", "Section", "Contact", "Status", "Action")
+        tree = create_styled_treeview(table_frame, columns, height=12)
+        for col in columns:
+            if col == "Action":
+                tree.column(col, width=120)
+        
+        def block_student(sid):
+            if self.students[sid]["status"] == "active":
+                self.students[sid]["status"] = "blocked"
+                messagebox.showinfo("Success", f"Student {self.students[sid]['name']} has been BLOCKED")
+            else:
+                self.students[sid]["status"] = "active"
+                messagebox.showinfo("Success", f"Student {self.students[sid]['name']} has been UNBLOCKED")
+            save_json(STUDENTS_FILE, self.students)
+            refresh_table()
+        
+        def refresh_table():
+            for item in tree.get_children():
+                tree.delete(item)
+            for sid, data in self.students.items():
+                status_color = "🟢 Active" if data["status"] == "active" else "🔴 Blocked"
+                btn_text = "🔒 Block" if data["status"] == "active" else "🔓 Unblock"
+                tree.insert("", "end", values=(sid, data["name"], data["grade"], data["section"],
+                                               data["parent_contact"], status_color, btn_text))
+        
+        def on_tree_click(event):
+            item = tree.selection()[0] if tree.selection() else None
+            if item:
+                col = tree.identify_column(event.x)
+                if col == "#7":
+                    values = tree.item(item, "values")
+                    sid = values[0]
+                    block_student(sid)
+        
+        tree.bind("<ButtonRelease-1>", on_tree_click)
+        tree.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        
+        refresh_table()
+        
+        info_label = ctk.CTkLabel(self.body, text="💡 Tip: Click on 'Block' or 'Unblock' in the Action column to change student status\n📌 New students get 0% attendance by default - update via Attendance Management",
+                                  font=("Segoe UI", 11), text_color=COLORS["info"])
+        info_label.pack(pady=5)
+
+    # ============================================================
+    # USER MANAGEMENT
+    # ============================================================
+    def show_user_management(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100,
+                                 command=self.show_admin_dashboard)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="👥 User Management", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        # Add Teacher Form
+        add_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        add_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(add_frame, text="➕ Add New Teacher", font=("Segoe UI", 18, "bold"),
+                     text_color=COLORS["success"]).pack(pady=10)
+        
+        form_frame = ctk.CTkFrame(add_frame, fg_color="transparent")
+        form_frame.pack(pady=10)
+        
+        ctk.CTkLabel(form_frame, text="Username:").grid(row=0, column=0, padx=5, pady=5)
+        new_user = ctk.CTkEntry(form_frame, width=150)
+        new_user.grid(row=0, column=1, padx=5, pady=5)
+        
+        ctk.CTkLabel(form_frame, text="Password:").grid(row=0, column=2, padx=5, pady=5)
+        new_pass = ctk.CTkEntry(form_frame, width=150, show="*")
+        new_pass.grid(row=0, column=3, padx=5, pady=5)
+        
+        def add_teacher():
+            u = new_user.get().strip()
+            p = new_pass.get().strip()
+            if not u or not p:
+                messagebox.showerror("Error", "Fill all fields")
+                return
+            if u in self.users:
+                messagebox.showerror("Error", "Username exists")
+                return
+            self.users[u] = {"password": p, "role": "teacher", "status": "active", "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            save_json(USERS_FILE, self.users)
+            messagebox.showinfo("Success", f"Teacher {u} added!")
+            new_user.delete(0, 'end')
+            new_pass.delete(0, 'end')
+            refresh_users()
+        
+        ctk.CTkButton(add_frame, text="Add Teacher", fg_color=COLORS["success"], command=add_teacher).pack(pady=10)
+        
+        # Users Table
+        table_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        table_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        columns = ("Username", "Role", "Status", "Created At", "Action")
+        users_tree = create_styled_treeview(table_frame, columns, height=10)
+        for col in columns:
+            if col == "Action":
+                users_tree.column(col, width=100)
+            else:
+                users_tree.column(col, width=160)
+        
+        def block_user(username):
+            if username == "admin":
+                messagebox.showerror("Error", "Cannot block admin account!")
+                return
+            if self.users[username]["status"] == "active":
+                self.users[username]["status"] = "blocked"
+                messagebox.showinfo("Success", f"Teacher {username} has been BLOCKED")
+            else:
+                self.users[username]["status"] = "active"
+                messagebox.showinfo("Success", f"Teacher {username} has been UNBLOCKED")
+            save_json(USERS_FILE, self.users)
+            refresh_users()
+        
+        def refresh_users():
+            for item in users_tree.get_children():
+                users_tree.delete(item)
+            for username, data in self.users.items():
+                if username != "admin":
+                    status_text = "🟢 Active" if data.get("status", "active") == "active" else "🔴 Blocked"
+                    btn_text = "🔒 Block" if data.get("status", "active") == "active" else "🔓 Unblock"
+                    users_tree.insert("", "end", values=(username, data.get("role"), status_text,
+                                                         data.get("created_at", "")[:19], btn_text))
+        
+        def on_tree_click(event):
+            item = users_tree.selection()[0] if users_tree.selection() else None
+            if item:
+                col = users_tree.identify_column(event.x)
+                if col == "#5":
+                    values = users_tree.item(item, "values")
+                    username = values[0]
+                    block_user(username)
+        
+        users_tree.bind("<ButtonRelease-1>", on_tree_click)
+        users_tree.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=users_tree.yview)
+        users_tree.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        
+        refresh_users()
+        
+        info_label = ctk.CTkLabel(self.body, text="💡 Tip: Click on 'Block' or 'Unblock' in the Action column to manage teacher access",
+                                  font=("Segoe UI", 11), text_color=COLORS["info"])
+        info_label.pack(pady=5)
+
+    # ============================================================
+    # ATTENDANCE MANAGEMENT
+    # ============================================================
+    def show_attendance_management(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100,
+                                 command=self.show_admin_dashboard)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="📅 Attendance Management", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["warning"]).pack(pady=10)
+        
+        select_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        select_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(select_frame, text="Select Grade:").pack(side="left", padx=20)
+        grade_var = ctk.StringVar()
+        grade_menu = ctk.CTkOptionMenu(select_frame, values=[str(i) for i in range(1, 13)], variable=grade_var, width=120)
+        grade_menu.pack(side="left", padx=10)
+        grade_var.set("1")
+        
+        attendance_frame = ctk.CTkScrollableFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        attendance_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        def load_attendance():
+            for widget in attendance_frame.winfo_children():
+                widget.destroy()
+            
+            grade = grade_var.get()
+            filtered = {sid: data for sid, data in self.students.items() if data['grade'] == grade and data.get('status') == 'active'}
+            
+            header_row = ctk.CTkFrame(attendance_frame, fg_color=COLORS["table_header"], height=40)
+            header_row.pack(fill="x", pady=(0, 10))
+            
+            ctk.CTkLabel(header_row, text="Student Name", width=200, font=("Segoe UI", 13, "bold"),
+                         text_color="white").pack(side="left", padx=10, pady=5)
+            ctk.CTkLabel(header_row, text="Current %", width=100, font=("Segoe UI", 13, "bold"),
+                         text_color="white").pack(side="left", padx=10, pady=5)
+            ctk.CTkLabel(header_row, text="New % (0-100)", width=120, font=("Segoe UI", 13, "bold"),
+                         text_color="white").pack(side="left", padx=10, pady=5)
+            ctk.CTkLabel(header_row, text="Action", width=80, font=("Segoe UI", 13, "bold"),
+                         text_color="white").pack(side="left", padx=10, pady=5)
+            
+            for sid, data in filtered.items():
+                row = ctk.CTkFrame(attendance_frame, fg_color=COLORS["surface"])
+                row.pack(fill="x", pady=2)
+                
+                current = self.attendance.get(sid, {}).get("percentage", 0)
+                ctk.CTkLabel(row, text=data['name'], width=200).pack(side="left", padx=10, pady=5)
+                ctk.CTkLabel(row, text=f"{current:.1f}%", width=100).pack(side="left", padx=10, pady=5)
+                
+                entry = ctk.CTkEntry(row, width=120, placeholder_text="0-100")
+                entry.pack(side="left", padx=10, pady=5)
+                
+                def update(s=sid, e=entry):
+                    try:
+                        val = float(e.get())
+                        if 0 <= val <= 100:
+                            self.attendance[s] = {"present": int(val/100*40), "total": 40, "percentage": val}
+                            save_json(ATTENDANCE_FILE, self.attendance)
+                            messagebox.showinfo("Success", "Attendance updated!")
+                            load_attendance()
+                        else:
+                            messagebox.showerror("Error", "Enter 0-100")
+                    except:
+                        messagebox.showerror("Error", "Invalid number")
+                
+                ctk.CTkButton(row, text="Update", fg_color=COLORS["success"], width=80, command=update).pack(side="left", padx=10, pady=5)
+        
+        ctk.CTkButton(select_frame, text="Load Students", fg_color=COLORS["success"],
+                      command=load_attendance).pack(side="left", padx=20)
+
+    # ============================================================
+    # PERFORMANCE ANALYTICS
+    # ============================================================
+    def show_performance_analytics(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_cmd = self.show_admin_dashboard if self.current_role == "admin" else self.show_teacher_dashboard
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100, command=back_cmd)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="📊 Performance Analytics", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        chart_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        chart_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        subjects = ["Math", "Physics", "Chemistry", "Biology", "English", "CS"]
+        subject_scores = {s: [] for s in subjects}
+        
+        for sid, perf in self.performance.items():
+            if self.students.get(sid, {}).get('status') == 'active':
+                scores = perf.get("scores", {})
+                subject_scores["Math"].append(scores.get("Mathematics", 0))
+                subject_scores["Physics"].append(scores.get("Physics", 0))
+                subject_scores["Chemistry"].append(scores.get("Chemistry", 0))
+                subject_scores["Biology"].append(scores.get("Biology", 0))
+                subject_scores["English"].append(scores.get("English", 0))
+                subject_scores["CS"].append(scores.get("Computer Science", 0))
+        
+        averages = [np.mean(subject_scores[s]) if subject_scores[s] else 0 for s in subjects]
+        
+        fig, ax = plt.subplots(figsize=(10, 5))
+        fig.patch.set_facecolor(COLORS["surface"])
+        ax.set_facecolor(COLORS["surface"])
+        
+        bars = ax.bar(subjects, averages, color=[COLORS["info"], COLORS["success"], COLORS["warning"],
+                                                  COLORS["secondary"], COLORS["accent"], COLORS["primary"]])
+        ax.set_ylabel('Average Score (%)', color=COLORS["text"])
+        ax.set_title('Subject-wise Performance', color=COLORS["accent"], fontsize=14, fontweight='bold')
+        ax.set_ylim(0, 100)
+        ax.tick_params(colors=COLORS["text"])
+        
+        for bar, avg in zip(bars, averages):
+            ax.text(bar.get_x() + bar.get_width()/2., bar.get_height() + 1, f'{avg:.1f}%',
+                    ha='center', va='bottom', color=COLORS["text"])
+        
+        canvas = FigureCanvasTkAgg(fig, chart_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=10)
+
+    # ============================================================
+    # AI REPORTS
+    # ============================================================
+    def show_ai_reports(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_cmd = self.show_admin_dashboard if self.current_role == "admin" else self.show_teacher_dashboard
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100, command=back_cmd)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="🤖 AI Reports", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["secondary"]).pack(pady=10)
+        
+        select_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        select_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(select_frame, text="Select Student:").pack(side="left", padx=20)
+        
+        active_students = {sid: data for sid, data in self.students.items() if data.get('status') == 'active'}
+        student_list = [f"{sid} - {data['name']}" for sid, data in active_students.items()]
+        student_var = ctk.StringVar()
+        student_menu = ctk.CTkOptionMenu(select_frame, values=student_list, variable=student_var, width=250)
+        student_menu.pack(side="left", padx=10)
+        
+        if student_list:
+            student_var.set(student_list[0])
+        
+        report_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        report_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        def generate_report():
+            selected = student_var.get()
+            if not selected:
+                messagebox.showerror("Error", "Please select a student")
+                return
+            
+            sid = selected.split(" - ")[0]
+            student = self.students[sid]
+            scores = self.performance.get(sid, {}).get("scores", {})
+            attendance = self.attendance.get(sid, {}).get("percentage", 0)
+            
+            insights, avg_score = self.ai_advisor.analyze(scores, attendance)
+            
+            for widget in report_frame.winfo_children():
+                widget.destroy()
+            
+            text = ctk.CTkTextbox(report_frame, wrap="word", font=("Courier New", 12))
+            text.pack(fill="both", expand=True, padx=10, pady=10)
+            
+            report = f"""
+{'='*60}
+🤖 AI PERFORMANCE REPORT
+{'='*60}
+Report Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+Student: {student['name']} ({sid})
+Grade: {student['grade']}{student['section']}
+Status: {student.get('status', 'active').upper()}
+{'─'*60}
+
+PERFORMANCE SUMMARY
+{'─'*60}
+Average Score: {avg_score:.1f}%
+Attendance Rate: {attendance:.1f}%
+{'─'*60}
+
+AI INSIGHTS
+{'─'*60}
+"""
+            for insight in insights:
+                report += f"• {insight}\n"
+            
+            report += f"""
+{'─'*60}
+SUBJECT WISE SCORES
+{'─'*60}
+"""
+            for subj, score in scores.items():
+                grade_emoji = "🟢" if score >= 80 else "🟡" if score >= 60 else "🔴"
+                report += f"{grade_emoji} {subj:<20}: {score:>6.1f}%\n"
+            
+            report += f"""
+{'─'*60}
+RECOMMENDATIONS
+{'─'*60}
+"""
+            if avg_score >= 85:
+                report += "✅ Maintain consistent study habits\n✅ Consider advanced topics\n"
+            elif avg_score >= 70:
+                report += "📈 Focus on weak subjects identified above\n📈 Increase practice time\n"
+            else:
+                report += "⚠️ Need immediate intervention\n⚠️ Schedule parent-teacher meeting\n⚠️ Extra tutoring recommended\n"
+            
+            if attendance < 75:
+                report += "⚠️ Improve attendance for better performance\n"
+            
+            text.insert("1.0", report)
+            text.configure(state="disabled")
+            
+            # Store report for saving
+            nonlocal report_text
+            report_text = report
+        
+        report_text = ""
+        
+        def save_report():
+            try:
+                selected = student_var.get()
+                if not selected:
+                    return
+                sid = selected.split(" - ")[0]
+                student = self.students[sid]
+                
+                filename = f"{student['name']}_AI_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+                path = filedialog.asksaveasfilename(
+                    defaultextension=".txt",
+                    initialfile=filename,
+                    filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
+                )
+                if path:
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write(report_text)
+                    messagebox.showinfo("Success", f"Report saved successfully!\nLocation: {path}")
+                else:
+                    messagebox.showwarning("Cancelled", "Save operation cancelled")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to save report: {str(e)}")
+        
+        save_btn = ctk.CTkButton(report_frame, text="💾 Save Report", fg_color=COLORS["success"],
+                                 height=40, width=150, command=save_report, font=("Segoe UI", 13, "bold"))
+        save_btn.pack(pady=10)
+        
+        generate_btn = ctk.CTkButton(select_frame, text="🤖 Generate AI Report", fg_color=COLORS["secondary"],
+                                     height=40, width=200, command=generate_report, font=("Segoe UI", 13, "bold"))
+        generate_btn.pack(side="left", padx=20)
+        
+        # Auto-generate on load
+        if student_list:
+            self.after(300, generate_report)
+
+    # ============================================================
+    # RANKINGS
+    # ============================================================
+    def show_rankings(self, user_type):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_cmd = self.show_admin_dashboard if user_type == "admin" else self.show_teacher_dashboard
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100, command=back_cmd)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="📈 Class Rankings", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        select_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        select_frame.pack(fill="x", padx=20, pady=10)
+        
+        ctk.CTkLabel(select_frame, text="Select Grade:").pack(side="left", padx=20)
+        grade_var = ctk.StringVar()
+        grade_menu = ctk.CTkOptionMenu(select_frame, values=[str(i) for i in range(1, 13)], variable=grade_var, width=120)
+        grade_menu.pack(side="left", padx=10)
+        grade_var.set("10")
+        
+        table_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        table_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        def show_rank():
+            for widget in table_frame.winfo_children():
+                widget.destroy()
+            
+            grade = grade_var.get()
+            rankings = []
+            
+            for sid, data in self.students.items():
+                if data['grade'] == grade and data.get('status') == 'active':
+                    scores = self.performance.get(sid, {}).get("scores", {})
+                    if scores:
+                        avg = np.mean(list(scores.values()))
+                        rankings.append((data['name'], data['section'], avg, sid))
+            
+            rankings.sort(key=lambda x: x[2], reverse=True)
+            
+            if not rankings:
+                ctk.CTkLabel(table_frame, text=f"No active students in Grade {grade}",
+                             font=("Segoe UI", 14), text_color=COLORS["warning"]).pack(pady=50)
+                return
+            
+            columns = ("Rank", "Name", "Section", "Average Score")
+            tree = create_styled_treeview(table_frame, columns, height=15)
+            
+            for i, (name, section, score, sid) in enumerate(rankings, 1):
+                medal = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else f"#{i}"
+                tree.insert("", "end", values=(medal, name, section, f"{score:.1f}%"))
+            
+            tree.pack(fill="both", expand=True, padx=10, pady=10)
+        
+        ctk.CTkButton(select_frame, text="Show Rankings", fg_color=COLORS["success"],
+                      command=show_rank, height=40, width=150).pack(side="left", padx=20)
+        show_rank()
+
+    # ============================================================
+    # SETTINGS
+    # ============================================================
+    def show_settings(self):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100,
+                                 command=self.show_admin_dashboard)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text="⚙️ Settings", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        settings_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        settings_frame.pack(pady=20, padx=50, fill="both", expand=True)
+        
+        ctk.CTkLabel(settings_frame, text="Academic Year:", font=("Segoe UI", 14)).pack(pady=(20, 5))
+        academic_entry = ctk.CTkEntry(settings_frame, width=300)
+        academic_entry.pack()
+        academic_entry.insert(0, self.settings.get("academic_year", "2024-2025"))
+        
+        ctk.CTkLabel(settings_frame, text="Exam Cycle:", font=("Segoe UI", 14)).pack(pady=(10, 5))
+        exam_entry = ctk.CTkEntry(settings_frame, width=300)
+        exam_entry.pack()
+        exam_entry.insert(0, self.settings.get("exam_cycle", "Mid-Term"))
+        
+        ctk.CTkLabel(settings_frame, text="Passing Score (%):", font=("Segoe UI", 14)).pack(pady=(10, 5))
+        passing_entry = ctk.CTkEntry(settings_frame, width=300)
+        passing_entry.pack()
+        passing_entry.insert(0, str(self.settings.get("passing_score", 60)))
+        
+        def save():
+            self.settings["academic_year"] = academic_entry.get()
+            self.settings["exam_cycle"] = exam_entry.get()
+            try:
+                self.settings["passing_score"] = int(passing_entry.get())
+            except:
+                pass
+            save_json(SETTINGS_FILE, self.settings)
+            messagebox.showinfo("Success", "Settings saved!")
+        
+        ctk.CTkButton(settings_frame, text="Save Settings", fg_color=COLORS["success"],
+                      command=save, height=40, width=200).pack(pady=20)
+
+    # ============================================================
+    # TEACHER VIEW STUDENTS
+    # ============================================================
+    def show_teacher_students(self):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Select Grade")
+        dialog.geometry("450x400")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=COLORS["surface"])
+        
+        ctk.CTkLabel(dialog, text="Select Grade to View", font=("Segoe UI", 22, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=20)
+        
+        grades_frame = ctk.CTkFrame(dialog, fg_color="transparent")
+        grades_frame.pack(pady=20)
+        
+        def show_grade(grade):
+            dialog.destroy()
+            self.display_grade_students(grade)
+        
+        for i in range(1, 13):
+            row = (i-1) // 4
+            col = (i-1) % 4
+            btn = ctk.CTkButton(grades_frame, text=f"Grade {i}", width=90, height=60,
+                                fg_color=COLORS["primary"], hover_color=COLORS["secondary"],
+                                font=("Segoe UI", 14, "bold"),
+                                command=lambda g=i: show_grade(g))
+            btn.grid(row=row, column=col, padx=10, pady=10)
+        
+        ctk.CTkButton(dialog, text="Cancel", command=dialog.destroy, fg_color=COLORS["danger"],
+                      height=40, width=150).pack(pady=20)
+    
+    def display_grade_students(self, grade):
+        self.clear()
+        self.body = ctk.CTkFrame(self, fg_color=COLORS["background"])
+        self.body.pack(fill="both", expand=True)
+        
+        back_btn = ctk.CTkButton(self.body, text="← Back", fg_color=COLORS["danger"], width=100,
+                                 command=self.show_teacher_dashboard)
+        back_btn.pack(anchor="w", padx=20, pady=10)
+        
+        ctk.CTkLabel(self.body, text=f"👥 Grade {grade} Students", font=("Segoe UI", 28, "bold"),
+                     text_color=COLORS["accent"]).pack(pady=10)
+        
+        filtered = {sid: data for sid, data in self.students.items() if data['grade'] == str(grade) and data.get('status') == 'active'}
+        
+        table_frame = ctk.CTkFrame(self.body, fg_color=COLORS["surface"], corner_radius=15)
+        table_frame.pack(fill="both", expand=True, padx=20, pady=10)
+        
+        columns = ("ID", "Name", "Section", "Avg Score", "Attendance")
+        tree = create_styled_treeview(table_frame, columns, height=15)
+        
+        for sid, data in filtered.items():
+            scores = self.performance.get(sid, {}).get("scores", {})
+            avg = np.mean(list(scores.values())) if scores else 0
+            att = self.attendance.get(sid, {}).get("percentage", 0)
+            
+            score_color = "🟢" if avg >= 80 else "🟡" if avg >= 60 else "🔴"
+            att_color = "🟢" if att >= 80 else "🟡" if att >= 60 else "🔴"
+            
+            tree.insert("", "end", values=(sid, data["name"], data["section"],
+                                           f"{score_color} {avg:.1f}%", f"{att_color} {att:.1f}%"))
+        
+        tree.pack(fill="both", expand=True, padx=10, pady=10)
+
+    # ============================================================
+    # PROFILE UPDATE
+    # ============================================================
+    def update_profile(self):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Update Password")
+        dialog.geometry("400x350")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.configure(fg_color=COLORS["surface"])
+        
+        ctk.CTkLabel(dialog, text=f"Update Password - {self.current_user}",
+                     font=("Segoe UI", 18, "bold"), text_color=COLORS["accent"]).pack(pady=20)
+        
+        ctk.CTkLabel(dialog, text="Current Password:", font=("Segoe UI", 12)).pack()
+        current_pass = ctk.CTkEntry(dialog, show="*", width=250)
+        current_pass.pack(pady=5)
+        
+        ctk.CTkLabel(dialog, text="New Password:", font=("Segoe UI", 12)).pack()
+        new_pass = ctk.CTkEntry(dialog, show="*", width=250)
+        new_pass.pack(pady=5)
+        
+        ctk.CTkLabel(dialog, text="Confirm Password:", font=("Segoe UI", 12)).pack()
+        confirm_pass = ctk.CTkEntry(dialog, show="*", width=250)
+        confirm_pass.pack(pady=5)
+        
+        def save():
+            current = current_pass.get()
+            np = new_pass.get()
+            cp = confirm_pass.get()
+            
+            if self.users[self.current_user]["password"] != current:
+                messagebox.showerror("Error", "Current password is incorrect")
+                return
+            if not np:
+                messagebox.showerror("Error", "Enter new password")
+                return
+            if np != cp:
+                messagebox.showerror("Error", "Passwords don't match")
+                return
+            if len(np) < 4:
+                messagebox.showerror("Error", "Password must be at least 4 characters")
+                return
+            
+            self.users[self.current_user]["password"] = np
+            save_json(USERS_FILE, self.users)
+            messagebox.showinfo("Success", "Password updated successfully!")
+            dialog.destroy()
+        
+        ctk.CTkButton(dialog, text="Update Password", fg_color=COLORS["success"],
+                      command=save, height=40, width=200).pack(pady=20)
+
+    # ============================================================
+    # UTILITIES
+    # ============================================================
+    def clear(self):
+        for widget in self.winfo_children():
+            widget.destroy()
+    
+    def logout(self):
+        self.current_user = None
+        self.current_role = None
+        self.show_login()
+
+# ============================================================
+# RUN
+# ============================================================
+if __name__ == "__main__":
+    app = SmartStudentSystem()
+    app.mainloop()
